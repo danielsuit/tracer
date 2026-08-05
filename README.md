@@ -57,19 +57,19 @@ make test
 
 ```sh
 # Interactive: pick agents, projects, and cleaning options in a TUI
-tracer
+./tracer
 
 # Non-interactive: export everything to ./traces
-tracer export
+./tracer export
 
 # Preview what would be redacted, without writing anything
-tracer scan
+./tracer scan
 
 # See which agents are installed and where they store history
-tracer agents
+./tracer agents
 
 # See which projects each agent has history for
-tracer list
+./tracer list
 ```
 
 Running `tracer` with no arguments opens an interactive screen. When stdout is not a terminal it

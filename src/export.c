@@ -140,9 +140,8 @@ static const char *now_iso8601(char *buf, size_t n)
 {
 	time_t t = time(NULL);
 	struct tm tmv;
-	gmtime_r(&t, &tmv);
-	snprintf(buf, n, "%04d-%02d-%02dT%02d:%02d:%02dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
-	         tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+	if (!gmtime_r(&t, &tmv) || !strftime(buf, n, "%Y-%m-%dT%H:%M:%SZ", &tmv))
+		snprintf(buf, n, "1970-01-01T00:00:00Z");
 	return buf;
 }
 

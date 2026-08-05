@@ -1,0 +1,21 @@
+# Exported conversation history — NEVER commit this.
+# It contains your real prompts, code, file paths, and repo names.
+traces/
+*.jsonl
+
+# Build artifacts
+*.o
+*.d
+/tracer
+
+# Local planning docs — not part of the published tool
+sentiment-plan.md
+harness-design.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store

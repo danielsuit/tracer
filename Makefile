@@ -1,4 +1,5 @@
 CC      ?= cc
+CPPFLAGS ?= -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter
 LDFLAGS ?=
 LDLIBS  ?= -lm
@@ -16,7 +17,7 @@ $(BIN): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 %.o: %.c
-	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(DEP)
 

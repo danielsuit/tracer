@@ -229,6 +229,43 @@ for agent, needle in (("opencode", "opencode private reasoning"),
     assert needle in body, agent
 PYEOF
 
+qwen="$work/qwen-training.jsonl"
+python3 "$root/scripts/tracer_to_qwen.py" "$outdir" -o "$qwen" >/dev/null 2>&1
+check "qwen converter exits 0" 0 $?
+
+python3 - "$qwen" <<'PYEOF' && ok "qwen converter maps reasoning and tools" || no "qwen converter maps reasoning and tools"
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+body = json.dumps(rows)
+assert '"thinking"' not in body, "tracer thinking field leaked"
+assert '"tool_uses"' not in body, "tracer tool_uses field leaked"
+messages = [m for row in rows for m in row["messages"]]
+assert any("reasoning_content" in m for m in messages), "reasoning_content missing"
+assert any("tool_calls" in m for m in messages), "tool_calls missing"
+assert any(m["role"] == "tool" and m.get("tool_call_id") for m in messages), "tool response missing"
+assert all(isinstance(m.get("content", ""), str) for m in messages), "content must be strings"
+PYEOF
+
+qwendir="$work/qwen-export"
+run export --format qwen -o "$qwendir" -q >/dev/null 2>&1
+check "qwen export exits 0" 0 $?
+
+python3 - "$qwendir" <<'PYEOF' && ok "qwen export writes training schema" || no "qwen export writes training schema"
+import glob, json, sys
+rows = []
+for path in glob.glob(sys.argv[1] + "/*/sessions.jsonl"):
+    rows.extend(json.loads(line) for line in open(path))
+body = json.dumps(rows)
+assert '"thinking"' not in body, "tracer thinking field leaked"
+assert '"tool_uses"' not in body, "tracer tool_uses field leaked"
+messages = [m for row in rows for m in row["messages"]]
+assert any("reasoning_content" in m for m in messages), "reasoning_content missing"
+assert any("tool_calls" in m for m in messages), "tool_calls missing"
+assert any(m["role"] == "tool" and m.get("tool_call_id") for m in messages), "tool response missing"
+summary = json.load(open(sys.argv[1] + "/summary.json"))
+assert summary["config"]["output_format"] == "qwen", summary["config"]
+PYEOF
+
 echo "== scan =="
 
 run scan > "$work/scan.json" 2>/dev/null

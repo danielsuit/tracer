@@ -8,10 +8,6 @@ traces/
 *.d
 /tracer
 
-# Local planning docs — not part of the published tool
-sentiment-plan.md
-harness-design.md
-
 # Python
 __pycache__/
 *.pyc

@@ -15,6 +15,7 @@ void runconfig_init(RunConfig *cfg)
 	memset(cfg, 0, sizeof *cfg);
 	cfg->out_dir = strdup("traces");
 	cfg->level = CLEAN_STANDARD;
+	cfg->format = OUTPUT_TRACER;
 	cfg->include_thinking = 1;
 	cfg->per_project = 1;
 	sl_init(&cfg->only_agents);
@@ -92,6 +93,159 @@ static void collect_session_stats(Json *session, Totals *t)
 	t->output_tokens += json_get_int(stats, "output_tokens", 0);
 }
 
+static Json *json_as_qwen_string(Arena *a, Json *v)
+{
+	if (!v || v->type == JS_NULL)
+		return json_new_str(a, "");
+	if (v->type == JS_STR)
+		return json_new_strn(a, v->u.str.ptr, v->u.str.len);
+
+	Sb out;
+	sb_init(&out);
+	json_dump(v, &out);
+	Json *s = json_new_strn(a, out.ptr, out.len);
+	sb_free(&out);
+	return s;
+}
+
+static Json *tool_output_as_qwen_string(Arena *a, Json *output)
+{
+	if (output && output->type == JS_OBJ && output->u.obj.len == 1) {
+		Json *text = json_get(output, "text");
+		if (text && text->type == JS_STR)
+			return json_as_qwen_string(a, text);
+	}
+	return json_as_qwen_string(a, output);
+}
+
+static int call_id_char(int c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+	       c == '_' || c == '-';
+}
+
+static const char *qwen_tool_call_id(Arena *a, const char *session_id, size_t msg_index, size_t tool_index,
+                                    Json *tool)
+{
+	const char *raw = json_get_str(tool, "id");
+	if (!raw || !*raw)
+		raw = json_get_str(tool, "tool_call_id");
+	if (!raw || !*raw)
+		raw = json_get_str(tool, "call_id");
+	if (!raw || !*raw)
+		raw = json_get_str(tool, "_call_id");
+
+	Sb out;
+	sb_init(&out);
+	if (raw && strncmp(raw, "call_", 5) != 0)
+		sb_puts(&out, "call_");
+
+	if (raw && *raw) {
+		for (const char *p = raw; *p; p++)
+			sb_putc(&out, call_id_char((unsigned char)*p) ? *p : '_');
+	} else {
+		sb_printf(&out, "call_%s_%zu_%zu", session_id && *session_id ? session_id : "session", msg_index,
+		          tool_index);
+		for (size_t i = 5; i < out.len; i++)
+			if (!call_id_char((unsigned char)out.ptr[i]))
+				out.ptr[i] = '_';
+	}
+
+	char *id = arena_alloc(a, out.len + 1);
+	memcpy(id, out.ptr, out.len + 1);
+	sb_free(&out);
+	return id;
+}
+
+static void qwen_copy_top_field(Arena *a, Json *dst, Json *src, const char *key)
+{
+	Json *v = json_get(src, key);
+	if (v)
+		json_obj_set(a, dst, key, v);
+}
+
+static void qwen_push_message(Arena *a, Json *out_messages, const char *session_id, size_t msg_index, Json *msg)
+{
+	if (!msg || msg->type != JS_OBJ)
+		return;
+
+	const char *role = json_get_str(msg, "role");
+	if (!role || !*role)
+		role = "assistant";
+	Json *content = json_as_qwen_string(a, json_get(msg, "content"));
+	Json *thinking = json_get(msg, "thinking");
+	Json *tool_uses = json_get(msg, "tool_uses");
+
+	if (!tool_uses || tool_uses->type != JS_ARR || tool_uses->u.arr.len == 0) {
+		Json *out = json_new_obj(a);
+		json_obj_set(a, out, "role", json_new_str(a, role));
+		json_obj_set(a, out, "content", content);
+		if (strcmp(role, "assistant") == 0 && thinking)
+			json_obj_set(a, out, "reasoning_content", json_as_qwen_string(a, thinking));
+		json_arr_push(a, out_messages, out);
+		return;
+	}
+
+	Json *assistant = json_new_obj(a);
+	Json *tool_calls = json_new_arr(a);
+	json_obj_set(a, assistant, "role", json_new_str(a, "assistant"));
+	json_obj_set(a, assistant, "content", content);
+	if (thinking)
+		json_obj_set(a, assistant, "reasoning_content", json_as_qwen_string(a, thinking));
+	json_obj_set(a, assistant, "tool_calls", tool_calls);
+
+	Json *tool_messages = json_new_arr(a);
+	for (size_t i = 0; i < tool_uses->u.arr.len; i++) {
+		Json *tool = tool_uses->u.arr.items[i];
+		if (!tool || tool->type != JS_OBJ)
+			continue;
+
+		const char *call_id = qwen_tool_call_id(a, session_id, msg_index, i, tool);
+		const char *name = json_get_str(tool, "tool");
+		if (!name || !*name)
+			name = json_get_str(tool, "name");
+		if (!name || !*name)
+			name = "unknown_tool";
+
+		Json *fn = json_new_obj(a);
+		json_obj_set(a, fn, "name", json_new_str(a, name));
+		json_obj_set(a, fn, "arguments", json_as_qwen_string(a, json_get(tool, "input")));
+
+		Json *call = json_new_obj(a);
+		json_obj_set(a, call, "id", json_new_str(a, call_id));
+		json_obj_set(a, call, "type", json_new_str(a, "function"));
+		json_obj_set(a, call, "function", fn);
+		json_arr_push(a, tool_calls, call);
+
+		Json *tm = json_new_obj(a);
+		json_obj_set(a, tm, "role", json_new_str(a, "tool"));
+		json_obj_set(a, tm, "tool_call_id", json_new_str(a, call_id));
+		json_obj_set(a, tm, "content", tool_output_as_qwen_string(a, json_get(tool, "output")));
+		json_arr_push(a, tool_messages, tm);
+	}
+
+	json_arr_push(a, out_messages, assistant);
+	for (size_t i = 0; i < tool_messages->u.arr.len; i++)
+		json_arr_push(a, out_messages, tool_messages->u.arr.items[i]);
+}
+
+static Json *qwen_session(Arena *a, Json *session)
+{
+	Json *out = json_new_obj(a);
+	qwen_copy_top_field(a, out, session, "session_id");
+	qwen_copy_top_field(a, out, session, "source");
+	qwen_copy_top_field(a, out, session, "project");
+	qwen_copy_top_field(a, out, session, "model");
+
+	const char *session_id = json_get_str(session, "session_id");
+	Json *messages = json_new_arr(a);
+	Json *in_messages = json_get(session, "messages");
+	for (size_t i = 0; i < json_arr_len(in_messages); i++)
+		qwen_push_message(a, messages, session_id, i, json_arr_at(in_messages, i));
+	json_obj_set(a, out, "messages", messages);
+	return out;
+}
+
 static void sink_session(void *ctx, Json *session, Arena *arena)
 {
 	Sink *s = ctx;
@@ -104,7 +258,8 @@ static void sink_session(void *ctx, Json *session, Arena *arena)
 		return;
 
 	sb_clear(&s->line);
-	json_dump(session, &s->line);
+	Json *out = s->cfg->format == OUTPUT_QWEN ? qwen_session(arena, session) : session;
+	json_dump(out, &s->line);
 	sb_putc(&s->line, '\n');
 
 	if (s->agent_fp && fwrite(s->line.ptr, 1, s->line.len, s->agent_fp) != s->line.len)
@@ -155,6 +310,11 @@ static const char *level_name(CleanLevel l)
 	default:
 		return "standard";
 	}
+}
+
+static const char *format_name(OutputFormat f)
+{
+	return f == OUTPUT_QWEN ? "qwen" : "tracer";
 }
 
 static Json *totals_json(Arena *a, const Totals *t, int with_bytes)
@@ -518,6 +678,7 @@ int run_export(RunConfig *cfg)
 
 	Json *conf = json_new_obj(&report_arena);
 	json_obj_set(&report_arena, conf, "clean_level", json_new_str(&report_arena, level_name(cfg->level)));
+	json_obj_set(&report_arena, conf, "output_format", json_new_str(&report_arena, format_name(cfg->format)));
 	json_obj_set(&report_arena, conf, "include_thinking", json_new_bool(&report_arena, cfg->include_thinking));
 	json_obj_set(&report_arena, conf, "per_project_files", json_new_bool(&report_arena, cfg->per_project));
 	json_obj_set(&report_arena, conf, "max_string_bytes",

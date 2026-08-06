@@ -5,6 +5,7 @@ Called by run_tests.sh as: tui_test.py <fixture-home> <scratch-dir>
 Prints "  ok  NAME" / "  FAIL NAME" lines plus a final "COUNT <pass> <fail>".
 """
 import fcntl
+import json
 import os
 import pty
 import re
@@ -127,8 +128,8 @@ def main():
     nagents = len([l for l in subprocess.run([BIN, "agents"], env=env, capture_output=True,
                                              text=True).stdout.splitlines() if l.strip()])
     CLEAN, THINKING, MAXSTR = nagents, nagents + 1, nagents + 2
-    REDACT, OUTDIR = nagents + 3, nagents + 5
-    PERPROJECT, EXCLUDE = nagents + 6, nagents + 7
+    REDACT, FORMAT = nagents + 3, nagents + 5
+    OUTDIR, PERPROJECT, EXCLUDE = nagents + 6, nagents + 7, nagents + 8
 
     def nav(row):
         return [DOWN] * row
@@ -184,6 +185,8 @@ def main():
 
     s = screen(go(nav(THINKING) + [" ", "q"]))
     check("thinking toggles", "Thinking      [ ]" in s, line_with(s, "Thinking"))
+    s = screen(go(nav(FORMAT) + [" ", "q"]))
+    check("format toggles to qwen", "Format        ( ) tracer   (o) qwen" in s, line_with(s, "Format"))
     s = screen(go(nav(PERPROJECT) + [" ", "q"]))
     check("per-project toggles", "Per-project   [ ]" in s, line_with(s, "Per-project"))
 
@@ -248,6 +251,24 @@ def main():
     else:
         check("tui export is anonymized", False, "no output file")
         check("tui export is redacted", False, "no output file")
+
+    qwen_outdir = os.path.join(scratch, "from_tui_qwen")
+    raw = go(nav(FORMAT) + [" ", DOWN, ENTER, 0.3, BS * 24 + "from_tui_qwen", ENTER, 0.3,
+                            "x", 6.0, " ", 0.5, "q"],
+             cap=20.0)
+    qwen_summary = os.path.join(qwen_outdir, "summary.json")
+    qwen_sessions = os.path.join(qwen_outdir, "claude/sessions.jsonl")
+    if os.path.isfile(qwen_summary) and os.path.isfile(qwen_sessions):
+        summary = json.load(open(qwen_summary))
+        body = open(qwen_sessions).read()
+        check("tui qwen export records format", summary["config"]["output_format"] == "qwen",
+              summary.get("config"))
+        check("tui qwen export writes training schema",
+              '"tool_calls"' in body and '"tool_uses"' not in body,
+              body[:300])
+    else:
+        check("tui qwen export records format", False, "missing qwen export files")
+        check("tui qwen export writes training schema", False, "missing qwen export files")
 
     # --- scan from the screen writes nothing
     scandir = os.path.join(scratch, "scan_check")

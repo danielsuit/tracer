@@ -263,11 +263,14 @@ def main():
         body = open(qwen_sessions).read()
         check("tui qwen export records format", summary["config"]["output_format"] == "qwen",
               summary.get("config"))
+        check("tui qwen export skips project split", summary["config"]["per_project_files"] is False,
+              summary.get("config"))
         check("tui qwen export writes training schema",
               '"tool_calls"' in body and '"tool_uses"' not in body,
               body[:300])
     else:
         check("tui qwen export records format", False, "missing qwen export files")
+        check("tui qwen export skips project split", False, "missing qwen export files")
         check("tui qwen export writes training schema", False, "missing qwen export files")
 
     # --- scan from the screen writes nothing

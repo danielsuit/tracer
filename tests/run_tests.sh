@@ -264,6 +264,8 @@ assert any("tool_calls" in m for m in messages), "tool_calls missing"
 assert any(m["role"] == "tool" and m.get("tool_call_id") for m in messages), "tool response missing"
 summary = json.load(open(sys.argv[1] + "/summary.json"))
 assert summary["config"]["output_format"] == "qwen", summary["config"]
+assert summary["config"]["per_project_files"] is False, summary["config"]
+assert not glob.glob(sys.argv[1] + "/*/projects/*.jsonl"), "qwen project split should not duplicate training rows"
 PYEOF
 
 echo "== scan =="

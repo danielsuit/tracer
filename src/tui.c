@@ -480,7 +480,10 @@ static void render_value(const Tui *t, const Row *r, char *buf, size_t cap)
 		snprintf(buf, cap, "%s", cfg->out_dir);
 		return;
 	case R_PERPROJECT:
-		snprintf(buf, cap, "[%c] also write projects/<name>.jsonl", cfg->per_project ? 'x' : ' ');
+		if (cfg->format == OUTPUT_QWEN)
+			snprintf(buf, cap, "[ ] skipped for qwen training format");
+		else
+			snprintf(buf, cap, "[%c] also write projects/<name>.jsonl", cfg->per_project ? 'x' : ' ');
 		return;
 	case R_EXCLUDE: {
 		long long sess, bytes;
@@ -849,6 +852,10 @@ static void activate(Tui *t, int key)
 		cfg->format = cfg->format == OUTPUT_QWEN ? OUTPUT_TRACER : OUTPUT_QWEN;
 		return;
 	case R_PERPROJECT:
+		if (cfg->format == OUTPUT_QWEN) {
+			snprintf(t->status, sizeof t->status, "qwen format writes one training copy only");
+			return;
+		}
 		cfg->per_project = !cfg->per_project;
 		return;
 	case R_EXCLUDE:

@@ -317,6 +317,11 @@ static const char *format_name(OutputFormat f)
 	return f == OUTPUT_QWEN ? "qwen" : "tracer";
 }
 
+static int write_per_project(const RunConfig *cfg)
+{
+	return cfg->per_project && cfg->format == OUTPUT_TRACER;
+}
+
 static Json *totals_json(Arena *a, const Totals *t, int with_bytes)
 {
 	Json *o = json_new_obj(a);
@@ -544,7 +549,7 @@ int run_export(RunConfig *cfg)
 			if (!sink.agent_fp)
 				die("cannot write %s", all_path);
 			free(all_path);
-			if (cfg->per_project) {
+			if (write_per_project(cfg)) {
 				projects_dir = path_join(agent_dir, "projects");
 				if (mkdir_p(projects_dir) != 0)
 					die("cannot create %s", projects_dir);
@@ -680,7 +685,7 @@ int run_export(RunConfig *cfg)
 	json_obj_set(&report_arena, conf, "clean_level", json_new_str(&report_arena, level_name(cfg->level)));
 	json_obj_set(&report_arena, conf, "output_format", json_new_str(&report_arena, format_name(cfg->format)));
 	json_obj_set(&report_arena, conf, "include_thinking", json_new_bool(&report_arena, cfg->include_thinking));
-	json_obj_set(&report_arena, conf, "per_project_files", json_new_bool(&report_arena, cfg->per_project));
+	json_obj_set(&report_arena, conf, "per_project_files", json_new_bool(&report_arena, write_per_project(cfg)));
 	json_obj_set(&report_arena, conf, "max_string_bytes",
 	             json_new_int(&report_arena, (long long)cleaner.max_string_bytes));
 	json_obj_set(&report_arena, conf, "identity_token",

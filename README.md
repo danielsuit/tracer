@@ -282,6 +282,8 @@ python3 scripts/tracer_to_qwen.py traces -o qwen-training.jsonl
 
 The converter maps assistant `thinking` to `reasoning_content`, turns each `tool_uses` entry into an
 assistant `tool_calls` item, and emits the corresponding `tool` response messages.
+Direct Qwen exports skip `projects/<name>.jsonl` splits even when per-project output is enabled, so
+training rows are not duplicated.
 
 ---
 

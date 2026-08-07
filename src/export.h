@@ -13,15 +13,9 @@
 #include "clean.h"
 #include "fsutil.h"
 
-typedef enum {
-	OUTPUT_TRACER,
-	OUTPUT_QWEN,
-} OutputFormat;
-
 typedef struct {
 	char *out_dir;
 	CleanLevel level;
-	OutputFormat format;
 	int include_thinking;
 	int scan_only;      /* report findings, write nothing */
 	int per_project;    /* also write projects/<name>.jsonl */

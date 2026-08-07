@@ -114,6 +114,82 @@ def claude_rows(session_id):
                 },
             },
         },
+        # One API response written twice as it streamed: same message id, the
+        # input side repeated verbatim and output_tokens grown. Only the final
+        # values should reach the totals.
+        {
+            "type": "assistant",
+            "uuid": "a3",
+            "parentUuid": "a2",
+            "timestamp": "2026-01-01T00:00:04Z",
+            "sessionId": session_id,
+            "message": {
+                "id": "msg_stream",
+                "role": "assistant",
+                "model": "claude-opus-5",
+                "content": [{"type": "text", "text": "partial"}],
+                "usage": {"input_tokens": 7, "output_tokens": 5},
+            },
+        },
+        {
+            "type": "assistant",
+            "uuid": "a4",
+            "parentUuid": "a2",
+            "timestamp": "2026-01-01T00:00:05Z",
+            "sessionId": session_id,
+            "message": {
+                "id": "msg_stream",
+                "role": "assistant",
+                "model": "claude-opus-5",
+                "content": [{"type": "text", "text": "partial then complete"}],
+                "usage": {"input_tokens": 7, "output_tokens": 40},
+            },
+        },
+        # A response whose only block is a signature-carrying but empty
+        # thinking block. It produces no visible content, yet it was billed.
+        {
+            "type": "assistant",
+            "uuid": "a5",
+            "parentUuid": "a4",
+            "timestamp": "2026-01-01T00:00:06Z",
+            "sessionId": session_id,
+            "message": {
+                "id": "msg_think",
+                "role": "assistant",
+                "model": "claude-opus-5",
+                "content": [{"type": "thinking", "thinking": "", "signature": "c2ln"}],
+                "usage": {"input_tokens": 11, "output_tokens": 3},
+            },
+        },
+    ]
+
+
+def claude_workflow_subagent_rows(session_id):
+    """A subagent transcript nested under subagents/workflows/wf_<id>/, the
+    layout workflow runs use. A flat listing of subagents/ never reaches it."""
+    return [
+        {
+            "type": "user",
+            "uuid": "w1",
+            "timestamp": "2026-01-01T00:01:00Z",
+            "sessionId": session_id,
+            "cwd": f"/Users/{USER}/Documents/GitHub/demo",
+            "message": {"role": "user", "content": "nested workflow subagent prompt"},
+        },
+        {
+            "type": "assistant",
+            "uuid": "w2",
+            "parentUuid": "w1",
+            "timestamp": "2026-01-01T00:01:01Z",
+            "sessionId": session_id,
+            "message": {
+                "id": "msg_wf",
+                "role": "assistant",
+                "model": "claude-opus-5",
+                "content": [{"type": "text", "text": "nested workflow subagent reply"}],
+                "usage": {"input_tokens": 13, "output_tokens": 17},
+            },
+        },
     ]
 
 
@@ -371,9 +447,11 @@ def write_jsonl(path, rows):
 def main():
     home = sys.argv[1]
     sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    proj = f"{home}/.claude/projects/-Users-{USER}-Documents-GitHub-demo"
+    write_jsonl(f"{proj}/{sid}.jsonl", claude_rows(sid))
     write_jsonl(
-        f"{home}/.claude/projects/-Users-{USER}-Documents-GitHub-demo/{sid}.jsonl",
-        claude_rows(sid),
+        f"{proj}/{sid}/subagents/workflows/wf_fixture/agent-a1.jsonl",
+        claude_workflow_subagent_rows(sid),
     )
     csid = "019dc6b8-d938-7ad2-9cf2-71d889f85476"
     write_jsonl(

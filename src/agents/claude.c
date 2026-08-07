@@ -29,6 +29,25 @@ static char *claude_source_path(void)
 
 /* ---------- discovery ---------- */
 
+/* Collects agent-*.jsonl at any depth under a subagents/ directory. Workflow
+ * runs nest them two levels deeper, under subagents/workflows/wf_<id>, so a
+ * flat listing silently misses those transcripts and the tokens they cost. */
+static void collect_subagent_files(const char *dir, StrList *out)
+{
+	list_dir_matching(dir, "agent-", ".jsonl", out);
+
+	StrList subdirs;
+	sl_init(&subdirs);
+	if (list_dir(dir, &subdirs, 1, 0) == 0) {
+		for (size_t i = 0; i < subdirs.len; i++) {
+			char *nested = path_join(dir, subdirs.items[i]);
+			collect_subagent_files(nested, out);
+			free(nested);
+		}
+	}
+	sl_free(&subdirs);
+}
+
 /* Session directories holding subagent transcripts. Returns full paths. */
 static void find_subagent_sessions(const char *project_dir, StrList *out)
 {
@@ -43,7 +62,7 @@ static void find_subagent_sessions(const char *project_dir, StrList *out)
 		if (path_is_dir(sub)) {
 			StrList agents;
 			sl_init(&agents);
-			list_dir_matching(sub, "agent-", ".jsonl", &agents);
+			collect_subagent_files(sub, &agents);
 			if (agents.len)
 				sl_push_owned(out, path_join(project_dir, dirs.items[i]));
 			sl_free(&agents);
@@ -87,7 +106,7 @@ static void claude_discover(const Agent *self, ProjectList *out)
 			char *sadir = path_join(subs.items[k], "subagents");
 			StrList agents;
 			sl_init(&agents);
-			list_dir_matching(sadir, "agent-", ".jsonl", &agents);
+			collect_subagent_files(sadir, &agents);
 			for (size_t j = 0; j < agents.len; j++) {
 				long long sz = path_size(agents.items[j]);
 				if (sz > 0)
@@ -405,11 +424,64 @@ typedef struct PendingUse {
 	struct PendingUse *next;
 } PendingUse;
 
+/* Running maximum of one API response's usage counters. Claude Code writes a
+ * separate row per content block, and rewrites the row as the response streams,
+ * so the same message id appears many times: the input-side counters repeat
+ * verbatim and output_tokens climbs. Summing every row inflates the totals by
+ * roughly 2x, so each response is folded to the highest value seen per field. */
+typedef struct {
+	long long input, cached, cache_write, output;
+} UsageMax;
+
 typedef struct {
 	SessionBuilder b;
 	IdMap pending_results; /* tool_use_id -> Json* result */
 	IdMap pending_uses;    /* tool_use_id -> PendingUse* */
+	IdMap seen_usage;      /* message id -> UsageMax* */
 } ClaudeState;
+
+/* Adds only the growth over what this response has already contributed. */
+static void note_usage(ClaudeState *st, const char *msg_id, Json *usage)
+{
+	long long in = safe_int(json_get(usage, "input_tokens"));
+	long long cached = safe_int(json_get(usage, "cache_read_input_tokens"));
+	long long cwrite = safe_int(json_get(usage, "cache_creation_input_tokens"));
+	long long out = safe_int(json_get(usage, "output_tokens"));
+
+	UsageMax *seen = msg_id && *msg_id ? idmap_get(&st->seen_usage, msg_id) : NULL;
+	if (!seen) {
+		st->b.input_tokens += in;
+		st->b.cached_input_tokens += cached;
+		st->b.cache_write_tokens += cwrite;
+		st->b.output_tokens += out;
+		if (msg_id && *msg_id) {
+			UsageMax *u = arena_alloc(st->b.a, sizeof *u);
+			u->input = in;
+			u->cached = cached;
+			u->cache_write = cwrite;
+			u->output = out;
+			idmap_put(&st->seen_usage, msg_id, u);
+		}
+		return;
+	}
+
+	if (in > seen->input) {
+		st->b.input_tokens += in - seen->input;
+		seen->input = in;
+	}
+	if (cached > seen->cached) {
+		st->b.cached_input_tokens += cached - seen->cached;
+		seen->cached = cached;
+	}
+	if (cwrite > seen->cache_write) {
+		st->b.cache_write_tokens += cwrite - seen->cache_write;
+		seen->cache_write = cwrite;
+	}
+	if (out > seen->output) {
+		st->b.output_tokens += out - seen->output;
+		seen->output = out;
+	}
+}
 
 static void attach_tool_results(ClaudeState *st, Json *entry)
 {
@@ -460,6 +532,12 @@ static void handle_user_entry(ClaudeState *st, Json *entry, const char *timestam
 	Json *m = json_new_obj(a);
 	json_obj_set(a, m, "role", json_new_str(a, "user"));
 	json_obj_set(a, m, "content", json_new_strn(a, text, tlen));
+	/* A compact summary replaces the context that preceded it, so anything
+	 * reconstructing per-request context size has to reset here rather than
+	 * treating the transcript as one monotonically growing prefix. */
+	Json *is_compact = json_get(entry, "isCompactSummary");
+	if (is_compact && is_compact->type == JS_BOOL && is_compact->u.boolean)
+		json_obj_set(a, m, "compact_summary", json_new_bool(a, 1));
 	json_obj_set(a, m, "timestamp", timestamp ? json_new_str(a, timestamp) : json_new_null(a));
 	json_arr_push(a, st->b.messages, m);
 	st->b.user_messages++;
@@ -470,6 +548,19 @@ static void handle_assistant_entry(ClaudeState *st, Json *entry, const char *tim
 {
 	Arena *a = st->b.a;
 	Json *msg_data = json_get(entry, "message");
+
+	/* message.id is present on every assistant row; requestId only on some. */
+	const char *msg_id = json_get_str(msg_data, "id");
+	if (!msg_id || !*msg_id)
+		msg_id = json_get_str(entry, "requestId");
+
+	/* Billed before anything is inspected: a response that produced only an
+	 * empty thinking block still cost tokens, and dropping it for having no
+	 * visible content would understate the totals. */
+	Json *usage = json_get(msg_data, "usage");
+	if (usage && usage->type == JS_OBJ)
+		note_usage(st, msg_id, usage);
+
 	Json *blocks = json_get(msg_data, "content");
 	if (!blocks || blocks->type != JS_ARR)
 		return;
@@ -548,16 +639,12 @@ static void handle_assistant_entry(ClaudeState *st, Json *entry, const char *tim
 		if (model && *model)
 			st->b.model = model;
 	}
-	Json *usage = json_get(msg_data, "usage");
-	if (usage && usage->type == JS_OBJ) {
-		st->b.input_tokens += safe_int(json_get(usage, "input_tokens"));
-		st->b.cached_input_tokens += safe_int(json_get(usage, "cache_read_input_tokens"));
-		st->b.cache_write_tokens += safe_int(json_get(usage, "cache_creation_input_tokens"));
-		st->b.output_tokens += safe_int(json_get(usage, "output_tokens"));
-	}
-
 	Json *m = json_new_obj(a);
 	json_obj_set(a, m, "role", json_new_str(a, "assistant"));
+	/* Rows sharing a request_id came from one API response, so consumers can
+	 * regroup them into turns and count requests. */
+	if (msg_id && *msg_id)
+		json_obj_set(a, m, "request_id", json_new_str(a, msg_id));
 	if (have_text)
 		json_obj_set(a, m, "content", json_new_strn(a, text.ptr, text.len));
 	if (have_thinking)
@@ -614,6 +701,7 @@ static Json *parse_session_file(Arena *a, const char *path, const char *session_
 	sb_session_init(&st.b, a, session_id);
 	idmap_init(&st.pending_results);
 	idmap_init(&st.pending_uses);
+	idmap_init(&st.seen_usage);
 
 	char *line;
 	size_t len;
@@ -635,6 +723,7 @@ static Json *parse_session_file(Arena *a, const char *path, const char *session_
 	lr_close(&lr);
 	idmap_free(&st.pending_results);
 	idmap_free(&st.pending_uses);
+	idmap_free(&st.seen_usage);
 
 	return sb_session_finish(&st.b, project, SOURCE);
 }
@@ -647,7 +736,7 @@ static Json *parse_subagent_session(Arena *a, const char *session_dir, const cha
 	char *sub = path_join(session_dir, "subagents");
 	StrList files;
 	sl_init(&files);
-	list_dir_matching(sub, "agent-", ".jsonl", &files);
+	collect_subagent_files(sub, &files);
 	free(sub);
 	if (files.len == 0) {
 		sl_free(&files);
@@ -688,6 +777,7 @@ static Json *parse_subagent_session(Arena *a, const char *session_dir, const cha
 	sb_session_init(&st.b, a, arena_strdup(a, base));
 	idmap_init(&st.pending_results);
 	idmap_init(&st.pending_uses);
+	idmap_init(&st.seen_usage);
 
 	for (size_t i = 0; i < files.len; i++) {
 		Stream *s = &streams[nstreams];
@@ -743,6 +833,7 @@ static Json *parse_subagent_session(Arena *a, const char *session_dir, const cha
 	sl_free(&files);
 	idmap_free(&st.pending_results);
 	idmap_free(&st.pending_uses);
+	idmap_free(&st.seen_usage);
 
 	if (!st.b.saw_entry)
 		return NULL;

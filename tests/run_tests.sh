@@ -137,17 +137,43 @@ echo "== stats =="
 python3 - "$outdir" <<'PY' && ok "token buckets kept separate" || no "token buckets kept separate"
 import json, sys
 s = json.loads(open(sys.argv[1] + "/claude/sessions.jsonl").read().splitlines()[0])["stats"]
-# Fixture usage: input 100+200, cache_read 50000+60000, cache_write 700+300.
-assert s["input_tokens"] == 300, s
+# Fixture usage: input 100+200, cache_read 50000+60000, cache_write 700+300,
+# plus the streamed response (7) and the empty-thinking response (11).
+assert s["input_tokens"] == 318, s
 assert s["cached_input_tokens"] == 110000, s
 assert s["cache_write_tokens"] == 1000, s
-assert s["output_tokens"] == 50, s
+# 20+30, the streamed response counted once at its final 40, and 3 for the
+# response that produced only an empty thinking block.
+assert s["output_tokens"] == 93, s
 
 c = json.loads(open(sys.argv[1] + "/codex/sessions.jsonl").read().splitlines()[0])["stats"]
 # Codex reports 9000 input inclusive of 8000 cached.
 assert c["input_tokens"] == 1000, c
 assert c["cached_input_tokens"] == 8000, c
 assert c["output_tokens"] == 400, c
+PY
+
+python3 - "$outdir" <<'PY' && ok "request_id groups rows from one response" || no "request_id groups rows from one response"
+import json, sys
+r = json.loads(open(sys.argv[1] + "/claude/sessions.jsonl").read().splitlines()[0])
+msgs = r["messages"]
+# Both streamed rows carry the same request_id, so a consumer can fold them
+# back into the single API request they came from.
+streamed = [m for m in msgs if m.get("request_id") == "msg_stream"]
+assert len(streamed) == 2, streamed
+# The empty-thinking response contributed usage but no message.
+assert not [m for m in msgs if m.get("request_id") == "msg_think"], msgs
+PY
+
+python3 - "$outdir" <<'PY' && ok "nested workflow subagents are exported" || no "nested workflow subagents are exported"
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1] + "/claude/sessions.jsonl")]
+merged = [r for r in rows if r["session_id"].endswith(":subagents")]
+assert merged, [r["session_id"] for r in rows]
+body = json.dumps(merged)
+assert "nested workflow subagent reply" in body, body[:400]
+# Its tokens reach the totals rather than being dropped with the file.
+assert sum(r["stats"]["output_tokens"] for r in merged) == 17, merged
 PY
 
 python3 - "$outdir" <<'PY' && ok "session record shape" || no "session record shape"
@@ -229,45 +255,6 @@ for agent, needle in (("opencode", "opencode private reasoning"),
     assert needle in body, agent
 PYEOF
 
-qwen="$work/qwen-training.jsonl"
-python3 "$root/scripts/tracer_to_qwen.py" "$outdir" -o "$qwen" >/dev/null 2>&1
-check "qwen converter exits 0" 0 $?
-
-python3 - "$qwen" <<'PYEOF' && ok "qwen converter maps reasoning and tools" || no "qwen converter maps reasoning and tools"
-import json, sys
-rows = [json.loads(line) for line in open(sys.argv[1])]
-body = json.dumps(rows)
-assert '"thinking"' not in body, "tracer thinking field leaked"
-assert '"tool_uses"' not in body, "tracer tool_uses field leaked"
-messages = [m for row in rows for m in row["messages"]]
-assert any("reasoning_content" in m for m in messages), "reasoning_content missing"
-assert any("tool_calls" in m for m in messages), "tool_calls missing"
-assert any(m["role"] == "tool" and m.get("tool_call_id") for m in messages), "tool response missing"
-assert all(isinstance(m.get("content", ""), str) for m in messages), "content must be strings"
-PYEOF
-
-qwendir="$work/qwen-export"
-run export --format qwen -o "$qwendir" -q >/dev/null 2>&1
-check "qwen export exits 0" 0 $?
-
-python3 - "$qwendir" <<'PYEOF' && ok "qwen export writes training schema" || no "qwen export writes training schema"
-import glob, json, sys
-rows = []
-for path in glob.glob(sys.argv[1] + "/*/sessions.jsonl"):
-    rows.extend(json.loads(line) for line in open(path))
-body = json.dumps(rows)
-assert '"thinking"' not in body, "tracer thinking field leaked"
-assert '"tool_uses"' not in body, "tracer tool_uses field leaked"
-messages = [m for row in rows for m in row["messages"]]
-assert any("reasoning_content" in m for m in messages), "reasoning_content missing"
-assert any("tool_calls" in m for m in messages), "tool_calls missing"
-assert any(m["role"] == "tool" and m.get("tool_call_id") for m in messages), "tool response missing"
-summary = json.load(open(sys.argv[1] + "/summary.json"))
-assert summary["config"]["output_format"] == "qwen", summary["config"]
-assert summary["config"]["per_project_files"] is False, summary["config"]
-assert not glob.glob(sys.argv[1] + "/*/projects/*.jsonl"), "qwen project split should not duplicate training rows"
-PYEOF
-
 echo "== scan =="
 
 run scan > "$work/scan.json" 2>/dev/null
@@ -278,7 +265,8 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["mode"] == "scan", d["mode"]
 assert "bytes" not in d["totals"], d["totals"]
-assert d["totals"]["sessions"] == 5, d["totals"]
+# One per agent, plus claude's merged nested-workflow subagent record.
+assert d["totals"]["sessions"] == 6, d["totals"]
 assert d["cleaning"]["redactions"] > 0, d["cleaning"]
 PY
 

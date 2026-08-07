@@ -62,9 +62,6 @@ tracer
 # Non-interactive: export everything to ./traces
 tracer export
 
-# Export Qwen/OpenAI-style chat training JSONL directly
-tracer export --format qwen
-
 # Preview what would be redacted, without writing anything
 tracer scan
 
@@ -95,8 +92,6 @@ runs `export` instead, so `tracer > out.log` and CI usage behave sensibly.
 | Flag | Description |
 |---|---|
 | `-o, --out DIR` | Output directory (default: `traces`) |
-| `--format FORMAT` | Output format: `tracer` or `qwen` (default: `tracer`) |
-| `--qwen` | Shortcut for `--format qwen` |
 | `-a, --agent NAME[,NAME]` | Only these agents (default: all) |
 | `-x, --exclude NAME[,...]` | Skip these projects, by display or directory name |
 | `--clean LEVEL` | `off` \| `standard` \| `strict` (default: `standard`) |
@@ -264,26 +259,6 @@ rows = [json.loads(l) for l in open("traces/claude/sessions.jsonl")]
 df = pd.json_normalize(rows, sep="_")
 df.groupby("project")["stats_output_tokens"].sum().sort_values(ascending=False)
 ```
-
-### Qwen training JSONL
-
-The native tracer schema uses `thinking` and `tool_uses`, which some training templates ignore.
-Write Qwen/OpenAI-style chat messages directly during export:
-
-```sh
-tracer export --format qwen -o qwen-traces
-```
-
-Or convert an existing tracer-native export:
-
-```sh
-python3 scripts/tracer_to_qwen.py traces -o qwen-training.jsonl
-```
-
-The converter maps assistant `thinking` to `reasoning_content`, turns each `tool_uses` entry into an
-assistant `tool_calls` item, and emits the corresponding `tool` response messages.
-Direct Qwen exports skip `projects/<name>.jsonl` splits even when per-project output is enabled, so
-training rows are not duplicated.
 
 ---
 

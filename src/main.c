@@ -37,8 +37,6 @@ static void usage(FILE *out)
 	    "\n"
 	    "options:\n"
 	    "  -o, --out DIR             output directory (default: traces)\n"
-	    "      --format FORMAT        tracer | qwen (default: tracer)\n"
-	    "      --qwen                 shortcut for --format qwen\n"
 	    "  -a, --agent NAME[,NAME]   only these agents (default: all)\n"
 	    "  -x, --exclude NAME[,...]  skip these projects (by display or dir name)\n"
 	    "      --clean LEVEL         off | standard | strict (default: standard)\n"
@@ -67,17 +65,6 @@ static int parse_clean_level(const char *s, CleanLevel *out)
 		*out = CLEAN_STANDARD;
 	else if (strcmp(s, "strict") == 0)
 		*out = CLEAN_STRICT;
-	else
-		return -1;
-	return 0;
-}
-
-static int parse_output_format(const char *s, OutputFormat *out)
-{
-	if (strcmp(s, "tracer") == 0 || strcmp(s, "native") == 0)
-		*out = OUTPUT_TRACER;
-	else if (strcmp(s, "qwen") == 0 || strcmp(s, "openai") == 0)
-		*out = OUTPUT_QWEN;
 	else
 		return -1;
 	return 0;
@@ -145,15 +132,6 @@ int main(int argc, char **argv)
 			NEEDS_VALUE();
 			free(cfg.out_dir);
 			cfg.out_dir = strdup(val);
-		} else if (strcmp(arg, "--format") == 0) {
-			NEEDS_VALUE();
-			if (parse_output_format(val, &cfg.format) != 0) {
-				fprintf(stderr, "tracer: unknown output format '%s' (tracer|qwen)\n", val);
-				runconfig_free(&cfg);
-				return 2;
-			}
-		} else if (strcmp(arg, "--qwen") == 0) {
-			cfg.format = OUTPUT_QWEN;
 		} else if (strcmp(arg, "-a") == 0 || strcmp(arg, "--agent") == 0) {
 			NEEDS_VALUE();
 			sl_split_commas(&cfg.only_agents, val);

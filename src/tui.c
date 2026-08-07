@@ -229,7 +229,6 @@ typedef enum {
 	R_MAXSTR,
 	R_REDACT,
 	R_USERNAMES,
-	R_FORMAT,
 	R_OUTDIR,
 	R_PERPROJECT,
 	R_EXCLUDE
@@ -325,7 +324,6 @@ static void rows_build(Tui *t)
 	ADD(R_USERNAMES, "Usernames", -1);
 	ADD(R_BLANK, NULL, -1);
 	ADD(R_SECTION, "OUTPUT", -1);
-	ADD(R_FORMAT, "Format", -1);
 	ADD(R_OUTDIR, "Directory", -1);
 	ADD(R_PERPROJECT, "Per-project", -1);
 	ADD(R_EXCLUDE, "Exclude", -1);
@@ -472,18 +470,11 @@ static void render_value(const Tui *t, const Row *r, char *buf, size_t cap)
 		free(j);
 		return;
 	}
-	case R_FORMAT:
-		snprintf(buf, cap, "(%c) tracer   (%c) qwen",
-		         cfg->format == OUTPUT_TRACER ? 'o' : ' ', cfg->format == OUTPUT_QWEN ? 'o' : ' ');
-		return;
 	case R_OUTDIR:
 		snprintf(buf, cap, "%s", cfg->out_dir);
 		return;
 	case R_PERPROJECT:
-		if (cfg->format == OUTPUT_QWEN)
-			snprintf(buf, cap, "[ ] skipped for qwen training format");
-		else
-			snprintf(buf, cap, "[%c] also write projects/<name>.jsonl", cfg->per_project ? 'x' : ' ');
+		snprintf(buf, cap, "[%c] also write projects/<name>.jsonl", cfg->per_project ? 'x' : ' ');
 		return;
 	case R_EXCLUDE: {
 		long long sess, bytes;
@@ -848,14 +839,7 @@ static void activate(Tui *t, int key)
 	case R_THINKING:
 		cfg->include_thinking = !cfg->include_thinking;
 		return;
-	case R_FORMAT:
-		cfg->format = cfg->format == OUTPUT_QWEN ? OUTPUT_TRACER : OUTPUT_QWEN;
-		return;
 	case R_PERPROJECT:
-		if (cfg->format == OUTPUT_QWEN) {
-			snprintf(t->status, sizeof t->status, "qwen format writes one training copy only");
-			return;
-		}
 		cfg->per_project = !cfg->per_project;
 		return;
 	case R_EXCLUDE:

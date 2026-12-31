@@ -65,7 +65,8 @@ void agent_discover_verbose(const Agent *ag, ProjectList *out)
 	}
 }
 
-static const Agent *const AGENTS[] = {&agent_claude, &agent_codex, &agent_opencode, &agent_cursor, &agent_vscode, NULL};
+static const Agent *const AGENTS[] = {
+    &agent_claude, &agent_codex, &agent_opencode, &agent_cursor, &agent_vscode, &agent_agy, NULL};
 
 const Agent *const *all_agents(void)
 {

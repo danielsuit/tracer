@@ -186,6 +186,18 @@ assert r["project"] == "GitHub-demo", r["project"]
 assert len(r["messages"]) >= 2, r["messages"]
 PY
 
+python3 - "$outdir" <<'PY' && ok "agy uses the full transcript once" || no "agy uses the full transcript once"
+import json, sys
+r, = map(json.loads, open(sys.argv[1] + "/agy/sessions.jsonl"))
+assert r["project"] == "agy:agy-demo" and r["source"] == "agy"
+prompt, call, reply = r["messages"]
+assert prompt["content"] == "run tests" and reply["content"] == "Done."
+assert call["thinking"] == "agy private reasoning"
+tool, = call["tool_uses"]
+assert tool["input"]["CommandLine"] == "make test" and tool["output"]["text"] == "ok [REDACTED]"
+assert r["stats"]["input_tokens"] == 10 and r["stats"]["cached_input_tokens"] == 100
+PY
+
 echo "== sqlite-backed agents =="
 
 # The whole reason the reader replays the write-ahead log: the fixture commits
@@ -266,7 +278,7 @@ d = json.load(open(sys.argv[1]))
 assert d["mode"] == "scan", d["mode"]
 assert "bytes" not in d["totals"], d["totals"]
 # One per agent, plus claude's merged nested-workflow subagent record.
-assert d["totals"]["sessions"] == 6, d["totals"]
+assert d["totals"]["sessions"] == 7, d["totals"]
 assert d["cleaning"]["redactions"] > 0, d["cleaning"]
 PY
 
@@ -296,6 +308,7 @@ check "--no-thinking exits 0" 0 $?
 absent "--no-thinking drops opencode reasoning" "$nothink/opencode/sessions.jsonl" "opencode private reasoning"
 absent "--no-thinking drops cursor reasoning" "$nothink/cursor/sessions.jsonl" "cursor private reasoning"
 absent "--no-thinking drops vscode reasoning" "$nothink/vscode/sessions.jsonl" "vscode private reasoning"
+absent "--no-thinking drops agy reasoning" "$nothink/agy/sessions.jsonl" "agy private reasoning"
 
 echo "== interactive =="
 

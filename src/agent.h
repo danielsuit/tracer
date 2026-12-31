@@ -64,5 +64,6 @@ extern const Agent agent_codex;
 extern const Agent agent_opencode;
 extern const Agent agent_cursor;
 extern const Agent agent_vscode;
+extern const Agent agent_agy;
 
 #endif

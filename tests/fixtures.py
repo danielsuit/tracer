@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds a synthetic HOME with history for every agent tracer supports.
 
-Claude Code and Codex are JSONL logs, OpenCode and Cursor are real SQLite
+Claude Code, Codex and Antigravity are JSONL logs, OpenCode and Cursor are real SQLite
 databases (OpenCode's deliberately left with an uncheckpointed write-ahead
 log), and VS Code is one JSON document per conversation.
 
@@ -461,6 +461,19 @@ def main():
     build_opencode(home)
     build_cursor(home)
     build_vscode(home)
+    agy = f"{home}/.gemini/antigravity-cli"
+    write_jsonl(f"{agy}/history.jsonl", [{"conversationId": sid, "workspace": "/work/agy-demo"}])
+    logs = f"{agy}/brain/{sid}/.system_generated/logs"
+    write_jsonl(f"{logs}/transcript.jsonl", [{"type": "USER_INPUT", "content": "short copy"}])
+    write_jsonl(f"{logs}/transcript_full.jsonl", [
+        {"type": "USER_INPUT", "created_at": "2026-02-02T10:00:00Z",
+         "content": "<USER_REQUEST>\nrun tests\n</USER_REQUEST>\n<ADDITIONAL_METADATA>extra</ADDITIONAL_METADATA>"},
+        {"type": "PLANNER_RESPONSE", "model": "gemini", "thinking": "agy private reasoning",
+         "input_tokens": 10, "cache_read_tokens": 100, "output_tokens": 5,
+         "tool_calls": [{"name": "run_command", "args": {"CommandLine": "make test"}}]},
+        {"type": "GENERIC", "status": "DONE", "exit_code": 0, "content": "ok AKIAIOSFODNN7EXAMPLE"},
+        {"type": "PLANNER_RESPONSE", "content": "Done."},
+    ])
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 Export your coding-agent conversation history to clean, analyzable JSONL.
 
-`tracer` reads the local history that Claude Code, Codex CLI, OpenCode, Cursor, and VS Code leave
-on disk, normalizes five different on-disk formats into one schema, strips secrets and PII, and
+`tracer` reads local history from Claude Code, Codex CLI, OpenCode, Cursor, VS Code, and
+Antigravity CLI, normalizes it into one schema, strips secrets and PII, and
 writes the result to a directory you can actually work with.
 
 It's a single C binary with no dependencies beyond libc and libm.
@@ -114,6 +114,7 @@ runs `export` instead, so `tracer > out.log` and CI usage behave sensibly.
 | `opencode` | OpenCode | `~/.local/share/opencode` |
 | `cursor` | Cursor | `~/Library/Application Support/Cursor` |
 | `vscode` | VS Code | `~/Library/Application Support/Code` |
+| `agy` | Antigravity CLI | `~/.gemini/antigravity-cli` |
 
 Run `tracer agents` to see which are present on your machine. Agents with no history on disk are
 skipped silently.
